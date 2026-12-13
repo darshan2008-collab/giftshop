@@ -1,3 +1,5 @@
+import { resolveFallbackCatalogGet } from './fallbackCatalog';
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -7,25 +9,48 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
   const isFormData = options.body instanceof FormData;
   const headers: Record<string, string> = isFormData
     ? {}
     : { 'Content-Type': 'application/json' };
 
-  const res = await fetch(url, {
-    credentials: 'include',
-    ...options,
-    headers: {
-      ...headers,
-      ...(options.headers as Record<string, string> | undefined),
-    },
-  });
+  try {
+    const res = await fetch(url, {
+      credentials: 'include',
+      ...options,
+      headers: {
+        ...headers,
+        ...(options.headers as Record<string, string> | undefined),
+      },
+    });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(data?.error || 'Request failed.', res.status);
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      if (method === 'GET') {
+        const fallback = resolveFallbackCatalogGet(url);
+        if (fallback) return fallback as T;
+      }
+      throw new ApiError('Unexpected response from server.', res.status);
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (method === 'GET') {
+        const fallback = resolveFallbackCatalogGet(url);
+        if (fallback) return fallback as T;
+      }
+      throw new ApiError(data?.error || 'Request failed.', res.status);
+    }
+    return data as T;
+  } catch (err) {
+    if (method === 'GET') {
+      const fallback = resolveFallbackCatalogGet(url);
+      if (fallback) return fallback as T;
+    }
+    if (err instanceof ApiError) throw err;
+    throw new ApiError('Network error. Please try again.', 0);
   }
-  return data as T;
 }
 
 export function formatPrice(amount: number): string {
